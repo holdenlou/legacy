@@ -1,0 +1,5 @@
+build/
+build16/
+build32/
+*.exe
+*.o

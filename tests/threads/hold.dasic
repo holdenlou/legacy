@@ -1,0 +1,42 @@
+MODE ADVANCE
+; A VM that keeps one thread alive forever: the worker and the main context both
+; block in THREAD-WAIT. Nothing can park it, so pause and the migration snapshot
+; must refuse it instead of handing out a half-frozen VM.
+DIM W AS INT ; the word both contexts block on
+DIM T AS INT ; the worker's tid
+LET W = 0
+FUNCTION WORKER(ARG AS INT) RETURNS INT
+;summary
+;PARAM ARG:
+;RETURN:
+BEGIN
+    ASM
+    LDI D, W
+    LDI C, 0
+    PUSH C
+    PUSH D
+    FCALLR 87
+    POP A
+    POP A
+    ENDASM
+END
+ASM
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T
+ENDASM
+ASM
+    LDI D, W
+    LDI C, 0
+    PUSH C
+    PUSH D
+    FCALLR 87
+    POP A
+    POP A
+ENDASM
+PRINT T

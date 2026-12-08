@@ -1,0 +1,45 @@
+MODE ADVANCE
+; A worker that calls UI-RECT (FCALLR 6). The interpreter must refuse it: the
+; UI/drawing block belongs to the VM's own context, not to a guest thread.
+DIM T AS INT ; the worker's tid
+FUNCTION WORKER(ARG AS INT) RETURNS INT
+;summary
+;PARAM ARG:
+;RETURN:
+BEGIN
+    ASM
+    LDI A, 0
+    LDI B, 0
+    LDI C, 0
+    LDI D, 0
+    PUSH D
+    PUSH C
+    PUSH B
+    PUSH A
+    LDI A, 1
+    PUSH A
+    LDI A, 0
+    PUSH A
+    FCALLR 6
+    POP A
+    POP A
+    POP A
+    POP A
+    POP A
+    POP A
+    ENDASM
+END
+ASM
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T
+    PUSH A
+    FCALLR 82
+    POP C
+ENDASM
+PRINT T

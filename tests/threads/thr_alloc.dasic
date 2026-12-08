@@ -1,0 +1,124 @@
+MODE ADVANCE
+; thr_alloc.dasic - the heap is SHARED: the VM's own context and three threads
+; allocate and free on the same allocator, at the same time, through one lock.
+;
+; Each worker takes two blocks and gives both back, 300 times, so nothing is
+; alive between rounds: a heap that leaks shows up as "ALLOC out of memory"
+; before the loop ends. The main context runs the same loop while they run, so
+; the lock is contended from both sides. After the joins one big block must
+; still be available - the proof that the churn gave everything back.
+DIM T0 AS INT ; thread id 1
+DIM T1 AS INT ; thread id 2
+DIM T2 AS INT ; thread id 3
+DIM R AS INT ; a JOIN result, then the running total
+DIM MAIN AS INT ; what the main context's own loop answered
+DIM BIG AS INT ; the block taken after all that churn
+DIM OK AS INT ; 1 when that block came back, and could be freed
+DIM ROUNDS AS INT ; rounds each context runs
+DIM RAN AS INT ; rounds the last WORKER call really ran
+
+LET ROUNDS = 300
+LET OK = 0
+
+FUNCTION WORKER(ARG AS INT) RETURNS INT
+;summary: take two blocks, give both back, ROUNDS times
+;PARAM ARG: unused
+;RETURN: the rounds this context really ran
+BEGIN
+    ASM
+    LD C, ROUNDS
+    LDI D, 0
+LOOP:
+    LDI A, 64
+    ALLOC
+    MOV B, A
+    LDI A, 96
+    ALLOC
+    FREE
+    MOV A, B
+    FREE
+    INC D
+    CMP D, C
+    JNZ LOOP
+    ST D, RAN
+    ENDASM
+    RETURN RAN
+END
+
+; 1) three threads on the same worker
+ASM
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T0
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T1
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T2
+ENDASM
+PRINT T0
+
+; 2) the main context allocates too, while they run
+LET MAIN = WORKER(0)
+
+; 3) wait for all three, then read what each one ran
+ASM
+    LD A, T0
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+ENDASM
+PRINT R
+ASM
+    LD A, T1
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+ENDASM
+PRINT R
+ASM
+    LD A, T2
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+ENDASM
+PRINT R
+PRINT MAIN
+
+; 4) the heap still has room: one more block, then back
+ASM
+    LDI A, 4096
+    ALLOC
+    ST A, BIG
+    CMP A, 0
+    JZ NOBIG
+    LDI B, 1
+    ST B, OK
+    LD A, BIG
+    FREE
+    JMP FIN
+NOBIG:
+    LDI B, 0
+    ST B, OK
+FIN:
+ENDASM
+PRINT OK

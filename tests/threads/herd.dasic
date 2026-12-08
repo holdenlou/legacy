@@ -1,0 +1,158 @@
+MODE ADVANCE
+DIM GATE AS INT ; the round number the workers are waiting for
+DIM ACK AS INT ; workers that finished that round (incremented under LK)
+DIM LK AS INT ; the lock that guards ACK
+DIM TS AS INT ; sum of the spawn tids (1+2+3+4 = 10)
+DIM T0 AS INT ; the tid of worker 1
+DIM T1 AS INT ; the tid of worker 2
+DIM T2 AS INT ; the tid of worker 3
+DIM T3 AS INT ; the tid of worker 4
+
+LET GATE = 0
+LET ACK = 0
+LET LK = 0
+LET TS = 0
+
+; One worker: for every round it blocks in THREAD-WAIT until main moves GATE
+; past the round it has consumed, then bumps ACK. Four workers share GATE, so
+; one WAKE must release ALL of them (a thundering herd), and the WAIT/WAKE pair
+; must not lose a wakeup when main advances the gate while a worker is between
+; "check" and "block".
+FUNCTION WORKER(ARG AS INT) RETURNS INT
+;summary
+;PARAM ARG:
+;RETURN:
+BEGIN
+    ASM
+    LDI C, 0            ; the last round this worker consumed
+WLOOP:
+    LDI D, GATE
+    PUSH C
+    PUSH D
+    FCALLR 87           ; THREAD-WAIT(GATE, C): blocks while GATE == C
+    POP A
+    POP A
+    LD D, GATE
+    CMP D, C
+    JZ WLOOP            ; a wake from another word's bucket: still my round
+    MOV C, D
+    LDI D, LK
+LOCK:
+    LDI A, 0
+    LDI B, 1
+    ATOMCAS D, A, B
+    CMP A, 0
+    JNZ LOCK
+    LD A, ACK
+    INC A
+    ST A, ACK
+    LDI A, 0
+    ST A, LK
+    LDI D, ACK
+    PUSH D
+    FCALLR 88           ; THREAD-WAKE(ACK): a futex wait needs an explicit wake
+    POP A
+    CMP C, 200
+    JNZ WLOOP
+    ENDASM
+END
+
+; four workers (the per-VM limit), accumulating the tids they were given
+ASM
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T0
+    LD B, TS
+    ADD B, A
+    ST B, TS
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T1
+    LD B, TS
+    ADD B, A
+    ST B, TS
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T2
+    LD B, TS
+    ADD B, A
+    ST B, TS
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T3
+    LD B, TS
+    ADD B, A
+    ST B, TS
+ENDASM
+
+; 200 rounds: open the gate, then wait until all four workers report in. The
+; target is 4 per round, so a skipped round (a lost wakeup) never reaches 800
+; and a double ack would overshoot it - the equality check catches both.
+ASM
+    LDI C, 0            ; the round being opened
+    LDI D, 0            ; the ACK count that round must reach
+MLOOP:
+    INC C
+    ADD D, 4
+    ST C, GATE
+    LDI B, GATE
+    PUSH B
+    FCALLR 88           ; THREAD-WAKE(GATE): one broadcast, four waiters
+    POP A
+WACK:
+    LD A, ACK
+    CMP A, D
+    JZ AOK
+    PUSH A
+    LDI B, ACK
+    PUSH B
+    FCALLR 87           ; THREAD-WAIT(ACK, A): sleep until another one lands
+    POP A
+    POP A
+    JMP WACK
+AOK:
+    CMP C, 200
+    JNZ MLOOP
+ENDASM
+
+ASM
+    LD A, T0
+    PUSH A
+    FCALLR 82
+    POP C
+    LD A, T1
+    PUSH A
+    FCALLR 82
+    POP C
+    LD A, T2
+    PUSH A
+    FCALLR 82
+    POP C
+    LD A, T3
+    PUSH A
+    FCALLR 82
+    POP C
+ENDASM
+
+PRINT TS
+PRINT ACK

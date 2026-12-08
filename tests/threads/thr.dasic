@@ -1,0 +1,95 @@
+MODE ADVANCE
+DIM V AS INT ; the shared counter every thread bumps under the lock
+DIM L AS INT ; the lock word
+DIM T0 AS INT ; thread id 1
+DIM T1 AS INT ; thread id 2
+DIM T2 AS INT ; thread id 3
+DIM R AS INT ; a JOIN result / scratch
+
+LET V = 0
+LET L = 0
+
+FUNCTION WORKER(ARG AS INT) RETURNS INT
+;summary
+;PARAM ARG:
+;RETURN:
+BEGIN
+    ASM
+    LDI C, L
+    LDI D, 0
+LOOP:
+    LDI A, 0
+    LDI B, 1
+    ATOMCAS C, A, B
+    CMP A, 0
+    JNZ LOOP
+    LD A, V
+    INC A
+    ST A, V
+    LDI A, 0
+    ST A, L
+    INC D
+    CMP D, 1000
+    JNZ LOOP
+    ENDASM
+END
+
+; 1) what the platform offers
+ASM
+    FCALLR 86
+    ST A, R
+ENDASM
+PRINT R
+
+; 2) start three threads on WORKER
+ASM
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T0
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T1
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T2
+ENDASM
+PRINT T0
+PRINT T1
+PRINT T2
+
+; 3) wait for all three
+ASM
+    LD A, T0
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+    LD A, T1
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+    LD A, T2
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+ENDASM
+
+; 4) the counter: 3 threads x 1000 locked increments
+PRINT V

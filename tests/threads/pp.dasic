@@ -1,0 +1,84 @@
+MODE ADVANCE
+DIM V AS INT ; rounds the worker completed
+DIM PING AS INT ; main -> worker handoff word
+DIM PONG AS INT ; worker -> main handoff word
+DIM T AS INT ; the worker's tid
+DIM R AS INT ; join result
+
+LET V = 0
+LET PING = 0
+LET PONG = 0
+
+FUNCTION WORKER(ARG AS INT) RETURNS INT
+;summary
+;PARAM ARG:
+;RETURN:
+BEGIN
+    ASM
+    LDI C, 0
+WLOOP:
+    LDI D, PING
+    PUSH C
+    PUSH D
+    FCALLR 87
+    POP A
+    POP A
+    LD A, V
+    INC A
+    ST A, V
+    LDI D, PONG
+    MOV A, C
+    INC A
+    ST A, PONG
+    PUSH D
+    FCALLR 88
+    POP A
+    INC C
+    CMP C, 100
+    JNZ WLOOP
+    ENDASM
+END
+
+; start the worker
+ASM
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T
+ENDASM
+
+; 100 ping-pong rounds: set the flag, wake, wait for the answer
+ASM
+    LDI C, 0
+MLOOP:
+    LDI D, PING
+    MOV A, C
+    INC A
+    ST A, PING
+    PUSH D
+    FCALLR 88
+    POP A
+    LDI D, PONG
+    PUSH C
+    PUSH D
+    FCALLR 87
+    POP A
+    POP A
+    INC C
+    CMP C, 100
+    JNZ MLOOP
+ENDASM
+
+ASM
+    LD A, T
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+ENDASM
+PRINT V
+PRINT R

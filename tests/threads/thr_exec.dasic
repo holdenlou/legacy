@@ -1,0 +1,113 @@
+MODE ADVANCE
+; thr_exec.dasic - a thread may use the host's TOOL service (UI-HOST-EXEC, 63):
+; the import table is shared with the VM's own context, and the call is a plain
+; re-entrant host action (start a shell, read its output, write it back into the
+; caller's own buffer). This is what a build thread needs - the compiler runs
+; outside the VM while the window keeps painting.
+;
+; Two threads run the command 20 times each and count the exit code 0, the main
+; context runs it once; the single printed number is the sum, so a thread that
+; may not call the service (a stale guard) shows up as a wrong total, not as a
+; crash.
+; USTRING is a library struct, not a built-in: the declarations come from the
+; runtime's own source, exactly as a library module includes it.
+INCLUDE "../../../../dasic/runtime/ustring.dasic"
+
+FOREIGN UI-HOST-EXEC(CMD AS INT, N AS INT, AT AS INT, MAX AS INT) RETURNS INT
+;summary: run one command line on the host and capture its output
+;PARAM CMD: command address
+;PARAM N: its bytes
+;PARAM AT: destination for the merged output
+;PARAM MAX: destination capacity
+;RETURN: the exit code, -1 no tool service, -2 it did not start
+
+DIM T0 AS INT ; thread id 1
+DIM T1 AS INT ; thread id 2
+DIM CMD[16] AS BYTE ; "echo hi", NUL terminated
+DIM OUT[512] AS BYTE ; one tool's output
+DIM MAIN AS INT ; what the main context's own call answered
+DIM R AS INT ; a JOIN result
+DIM SUM AS INT ; successes over both threads and the main context
+
+LET MAIN = 0
+LET SUM = 0
+LET CMD[0] = 101
+LET CMD[1] = 99
+LET CMD[2] = 104
+LET CMD[3] = 111
+LET CMD[4] = 32
+LET CMD[5] = 104
+LET CMD[6] = 105
+LET CMD[7] = 0
+
+FUNCTION WORKER(ARG AS INT) RETURNS INT
+;summary: run the tool 20 times and build a string, both from this thread
+;PARAM ARG: unused
+;RETURN: successes * 100 + the string's length
+BEGIN
+    DIM N AS INT ; round counter
+    DIM GOT AS INT ; successes
+    DIM CODE AS INT ; one call's exit code
+    DIM U AS USTRING ; a string: every APPEND is an ALLOC on the shared heap
+    LET N = 0
+    LET GOT = 0
+    ; The IDE's build thread does exactly this: it appends its log lines to a
+    ; USTRING while the command runs outside the VM. Allocation from a thread
+    ; is legal now, so this is the shape worth asserting.
+    LET U.INIT()
+    WHILE N < 20
+        LET CODE = UI-HOST-EXEC(CMD, 7, OUT, 512)
+        IF CODE = 0 THEN
+            LET GOT = GOT + 1
+        END IF
+        LET U.APPEND("x")
+        LET N = N + 1
+    END WHILE
+    LET N = U.LENGTH()
+    LET U.FREE()
+    RETURN GOT * 100 + N
+END
+
+; 1) the main context runs it once, then two threads run it 20 times each
+LET MAIN = UI-HOST-EXEC(CMD, 7, OUT, 512)
+ASM
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T0
+    LDI A, 0
+    PUSH A
+    LDI A, WORKER
+    PUSH A
+    FCALLR 81
+    POP C
+    POP C
+    ST A, T1
+ENDASM
+
+; 2) join both and add everything up: 20 successes x 100 + a 20-byte string
+;    each = 2020 per thread, plus the main context's own call = 4041
+ASM
+    LD A, T0
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+ENDASM
+LET SUM = R
+ASM
+    LD A, T1
+    PUSH A
+    FCALLR 82
+    POP C
+    ST A, R
+ENDASM
+LET SUM = SUM + R
+IF MAIN = 0 THEN
+    LET SUM = SUM + 1
+END IF
+PRINT SUM
